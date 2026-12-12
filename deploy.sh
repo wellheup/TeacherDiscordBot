@@ -1,35 +1,27 @@
 #!/bin/bash
+set -euo pipefail
 
-echo "Running formatting for all files..."
-run format_all.sh
+DEPLOY_DIR="${DEPLOY_DIR:-$HOME/bot}"
+PM2_APP_NAME="${PM2_APP_NAME:-teacher-bot}"
 
-echo "Starting test run with a timeout of 60 seconds..."
+cd "$DEPLOY_DIR"
 
-# Run pytest with a timeout and redirect output to a log file for future reference
-> result_pytest.log
-echo "Test started at: $(date)" >> result_pytest.log
-timeout 60s pytest --maxfail=1 2>&1 | tee result_pytest.log
+echo "Pulling latest changes..."
+git fetch origin main
+git checkout main
+git pull --ff-only origin main
 
-# Capture the exit code of pytest for debugging purposes
-EXIT_CODE=${PIPESTATUS[0]}
-echo "Exit code of pytest: $EXIT_CODE"
+if [ ! -d "$DEPLOY_DIR/venv" ]; then
+  echo "Creating virtual environment..."
+  python3 -m venv "$DEPLOY_DIR/venv"
+fi
 
-# Wait for pytest to finish running before proceeding
-wait
+echo "Installing dependencies..."
+"$DEPLOY_DIR/venv/bin/python" -m pip install --upgrade pip
+"$DEPLOY_DIR/venv/bin/python" -m pip install -r "$DEPLOY_DIR/requirements_deploy.txt"
 
-# Proceed with deployment regardless of the test results
-echo "Proceeding with deployment regardless of test results."
+echo "Restarting $PM2_APP_NAME..."
+pm2 restart "$PM2_APP_NAME" --update-env
+pm2 save
 
-# Run the Flask application
-echo "Starting Flask application..."
-python3 main.py &
-
-# Wait briefly to ensure Flask is up and running
-sleep 5
-
-# Run Cypress tests and log the output
-# echo "Starting Cypress tests..."
-# > result_cypress.log
-# echo "Cypress tests started at: $(date)" >> result_cypress.log
-# npx cypress run 2>&1 | tee result_cypress.log
-# echo "Cypress tests completed."
+echo "Deployment complete."

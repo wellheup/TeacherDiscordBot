@@ -271,23 +271,57 @@ pm2 stop teacher-bot                   # Stop the bot
 
 ## Part 9: Updating Your Bot in the Future
 
-Whenever you push changes to GitHub, updating your server is straightforward:
+The repository includes a GitHub Actions workflow that deploys automatically after a push to `main`.
+
+### Configure GitHub Secrets
+
+In your GitHub repository, open **Settings → Secrets and variables → Actions**, then add:
+
+| Secret | Value |
+|--------|-------|
+| `VM_HOST` | The VM's public IP address |
+| `VM_USER` | The SSH/Linux username used to connect to the VM |
+| `VM_SSH_KEY` | A private SSH key whose public key is in the VM's `~/.ssh/authorized_keys` |
+| `VM_PORT` | Optional SSH port; defaults to `22` |
+
+To generate a dedicated deployment key on your computer:
+
+```bash
+ssh-keygen -t ed25519 -f github-teacher-bot -C "github-actions-deploy"
+```
+
+Copy the public key to the VM:
+
+```bash
+ssh-copy-id -i github-teacher-bot.pub YOUR_VM_USER@YOUR_VM_HOST
+```
+
+Put the complete contents of `github-teacher-bot` (the private key) into the `VM_SSH_KEY` secret.
+
+Make sure the VM checkout is at `~/bot`, is on `main`, and has the `teacher-bot` PM2 process:
 
 ```bash
 cd ~/bot
-git pull
-pm2 restart teacher-bot
+git status
+git branch --show-current
+pm2 status
+chmod +x ~/bot/deploy.sh
 ```
 
-If you've added new packages to `requirements_deploy.txt`, also run:
+After setup, pushing a commit to `main` runs validation and then:
+
+1. Pulls the latest `main` branch on the VM.
+2. Installs or updates `requirements_deploy.txt`.
+3. Restarts the `teacher-bot` PM2 process.
+4. Saves the PM2 process list.
+
+You can run the workflow manually with **Actions → Deploy teacher bot → Run workflow**.
+To deploy manually from the VM:
 
 ```bash
-source ~/bot/venv/bin/activate
-pip install -r requirements_deploy.txt
-pm2 restart teacher-bot
+cd ~/bot
+bash ./deploy.sh
 ```
-
-That's it — no file uploads or zipping needed.
 
 ---
 

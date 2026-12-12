@@ -11,6 +11,10 @@ To set up the bot, follow these steps:
 1. Set up a Discord bot account following [these instructions](https://discordpy.readthedocs.io/en/stable/discord.html).
 2. Copy the bot token and add it as a secret with the key `TOKEN` in the "Secrets (Environment variables)" panel on Replit.
 
+## Automatic deployment
+
+Pushes to the `main` branch automatically validate and deploy the bot to the Google Cloud VM when the GitHub Actions secrets and deployment workflow described in [cloud_setup.md](cloud_setup.md#part-9-updating-your-bot-in-the-future) are configured.
+
 ## Commands
 Prefix all commands with `!`:
 - `!add <book> [author] [series]`: Adds a new book with optional author and series to the syllabus.

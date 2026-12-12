@@ -52,7 +52,7 @@ async def poll(ctx, item):
 	sent_message = await send_and_delete(ctx, message)
 
 
-async def postResults(poll_message, db, book_title, poll_message, row, is_demo):
+async def postResults(db, book_title, poll_message, row, is_demo):
 	from main import bot
 
 	reaction_dict = discord.utils.get(bot.cached_messages, id=poll_message.id).reactions
