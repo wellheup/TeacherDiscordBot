@@ -271,57 +271,178 @@ pm2 stop teacher-bot                   # Stop the bot
 
 ## Part 9: Updating Your Bot in the Future
 
-The repository includes a GitHub Actions workflow that deploys automatically after a push to `main`.
+The repository contains a GitHub Actions workflow at
+[.github/workflows/deploy.yml](.github/workflows/deploy.yml). A successful push to `main`
+automatically:
 
-### Configure GitHub Secrets
+1. Checks out the repository on a GitHub runner.
+2. Installs `requirements_deploy.txt`.
+3. Compiles the project's Python files for syntax errors.
+4. SSHs into the Google Cloud VM.
+5. Runs `deploy.sh`, which pulls `main`, updates dependencies, restarts PM2, and saves the PM2 process list.
 
-In your GitHub repository, open **Settings → Secrets and variables → Actions**, then add:
+### 9.1 Create a dedicated deployment SSH key
 
-| Secret | Value |
-|--------|-------|
-| `VM_HOST` | The VM's public IP address |
-| `VM_USER` | The SSH/Linux username used to connect to the VM |
-| `VM_SSH_KEY` | A private SSH key whose public key is in the VM's `~/.ssh/authorized_keys` |
-| `VM_PORT` | Optional SSH port; defaults to `22` |
+Create a new key on the computer from which you administer the project. Do not reuse an
+existing personal key and do not add a passphrase because GitHub Actions cannot answer an
+interactive passphrase prompt.
 
-To generate a dedicated deployment key on your computer:
+On Windows PowerShell:
 
-```bash
-ssh-keygen -t ed25519 -f github-teacher-bot -C "github-actions-deploy"
+```powershell
+ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\teacher-bot-deploy" -C "github-actions-deploy"
 ```
 
-Copy the public key to the VM:
+This creates two files:
+
+| File | Purpose |
+|------|---------|
+| `teacher-bot-deploy` | Private key. Store only in GitHub Actions as `VM_SSH_KEY`. Never upload or commit it. |
+| `teacher-bot-deploy.pub` | Public key. Add only to the VM. |
+
+### 9.2 Add the public key to the VM
+
+Connect to the VM through the Google Cloud SSH browser, then run:
 
 ```bash
-ssh-copy-id -i github-teacher-bot.pub YOUR_VM_USER@YOUR_VM_HOST
+mkdir -p ~/.ssh
+chmod 700 ~/.ssh
+nano ~/.ssh/authorized_keys
 ```
 
-Put the complete contents of `github-teacher-bot` (the private key) into the `VM_SSH_KEY` secret.
+Paste the complete contents of `teacher-bot-deploy.pub`. The line starts with
+`ssh-ed25519` and ends with `github-actions-deploy`.
 
-Make sure the VM checkout is at `~/bot`, is on `main`, and has the `teacher-bot` PM2 process:
+Save the file and set the permissions:
+
+```bash
+chmod 600 ~/.ssh/authorized_keys
+grep "github-actions-deploy" ~/.ssh/authorized_keys
+```
+
+Test the key from PowerShell:
+
+```powershell
+ssh -i "$env:USERPROFILE\.ssh\teacher-bot-deploy" YOUR_LINUX_USERNAME@YOUR_VM_IP
+```
+
+The first connection asks to confirm the VM's host fingerprint. Type `yes`.
+
+You can find the Linux username by running `whoami` on the VM. The VM IP is the **External IP**
+shown in **Compute Engine → VM instances**.
+
+If SSH is configured to use Google Cloud OS Login, keys added only to a VM instance or
+`~/.ssh/authorized_keys` may be ignored. In that case, add the public key through the
+Google Cloud instance metadata or OS Login configuration rather than maintaining two
+conflicting SSH configurations.
+
+### 9.3 Configure GitHub repository secrets
+
+In GitHub, open:
+
+**wellheup/TeacherDiscordBot → Settings → Secrets and variables → Actions → Repository secrets**
+
+Add four separate repository secrets:
+
+| Secret name | Plain-text value |
+|-------------|------------------|
+| `VM_HOST` | Public VM IP, for example `34.53.83.79` |
+| `VM_USER` | Linux username, for example `phillip_wellheuser` |
+| `VM_SSH_KEY` | Complete contents of the private `teacher-bot-deploy` file |
+| `VM_PORT` | SSH port, normally `22` |
+
+Do not create a JSON or TSV object. Do not include labels such as `VM_HOST:` inside a value.
+
+For `VM_SSH_KEY`, the value must contain the complete private-key file, including both lines:
+
+```text
+-----BEGIN OPENSSH PRIVATE KEY-----
+-----END OPENSSH PRIVATE KEY-----
+```
+
+It must **not** contain the contents of `teacher-bot-deploy.pub`.
+
+### 9.4 Verify the VM before the first deployment
+
+Sign in to the VM and verify these requirements:
 
 ```bash
 cd ~/bot
 git status
 git branch --show-current
+git remote -v
 pm2 status
+test -f .env && echo ".env exists"
 chmod +x ~/bot/deploy.sh
 ```
 
-After setup, pushing a commit to `main` runs validation and then:
+The checkout must be:
 
-1. Pulls the latest `main` branch on the VM.
-2. Installs or updates `requirements_deploy.txt`.
-3. Restarts the `teacher-bot` PM2 process.
-4. Saves the PM2 process list.
+- Located at `~/bot`
+- Connected to `https://github.com/wellheup/TeacherDiscordBot.git`
+- On the `main` branch
+- Free of important local changes that are not committed to GitHub
 
-You can run the workflow manually with **Actions → Deploy teacher bot → Run workflow**.
-To deploy manually from the VM:
+The app must have a PM2 process named `teacher-bot`, and `~/bot/.env` must contain the runtime
+secrets. PM2 does not receive GitHub secrets or `.env` changes through the deployment workflow.
+
+### 9.5 Deploy
+
+Push a commit to `main`:
+
+```bash
+git add .
+git commit -m "Describe the change"
+git push origin main
+```
+
+Then open **Actions → Deploy teacher bot** in GitHub. The workflow will validate and deploy
+automatically. You can also choose **Run workflow** to deploy the current `main` branch manually.
+
+When the SSH step succeeds, the VM runs `deploy.sh`, which:
+
+1. Fetches and checks out `main`.
+2. Fast-forwards the checkout to the latest GitHub commit.
+3. Creates `~/bot/venv` if necessary.
+4. Installs `requirements_deploy.txt`.
+5. Restarts `teacher-bot` with `pm2 restart --update-env`.
+6. Saves the PM2 process list.
+
+### 9.6 Check the deployment
+
+On GitHub, open the completed workflow and check both the **validate** and **Deploy over SSH**
+steps.
+
+On the VM:
+
+```bash
+cd ~/bot
+git log -1 --oneline
+pm2 status
+pm2 logs teacher-bot --lines 50
+```
+
+To perform a manual deployment from the VM:
 
 ```bash
 cd ~/bot
 bash ./deploy.sh
 ```
+
+To roll back to a previous GitHub commit, identify the commit ID and deploy it deliberately:
+
+```bash
+cd ~/bot
+git fetch origin main
+git checkout <commit-id>
+git reset --hard HEAD
+source venv/bin/activate
+pip install -r requirements_deploy.txt
+pm2 restart teacher-bot --update-env
+pm2 save
+```
+
+Do not use `git reset --hard` for routine maintenance. It deletes local tracked changes.
 
 ---
 
@@ -350,6 +471,37 @@ Then update `DATABASE_URL` in your `.env` to point to `localhost`.
 ---
 
 ## Troubleshooting
+
+**GitHub Actions reports `unable to authenticate`?**
+- Verify `VM_USER` is the exact Linux account printed by `whoami` on the VM.
+- Verify `VM_HOST` is the VM's current public IP address.
+- Generate the public key from the private key with `ssh-keygen -y -f teacher-bot-deploy`.
+- Put that public line in `~/.ssh/authorized_keys` on the VM with permissions `700` on
+  `~/.ssh` and `600` on `~/.ssh/authorized_keys`.
+- Verify `VM_SSH_KEY` contains the private key, including both
+  `-----BEGIN OPENSSH PRIVATE KEY-----` and `-----END OPENSSH PRIVATE KEY-----`.
+- Test the key from a local terminal before rerunning GitHub Actions:
+  `ssh -i YOUR_PRIVATE_KEY_PATH YOUR_VM_USER@YOUR_VM_HOST`
+
+**The workflow validates but deployment fails on `git pull`?**
+- SSH into the VM and run `git status` in `~/bot`.
+- Commit or move aside local tracked changes, then rerun the workflow.
+- Verify `git branch --show-current` returns `main`.
+
+**The deployment succeeds but the old code is still running?**
+```bash
+cd ~/bot
+git log -1 --oneline
+pm2 logs teacher-bot --lines 50
+pm2 restart teacher-bot --update-env
+```
+
+**PM2 says the process does not exist?**
+```bash
+cd ~/bot
+pm2 start main.py --name teacher-bot --interpreter ~/bot/venv/bin/python3
+pm2 save
+```
 
 **Bot not starting?**
 ```bash
