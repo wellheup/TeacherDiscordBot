@@ -302,7 +302,16 @@ This creates two files:
 
 ### 9.2 Add the public key to the VM
 
-Connect to the VM through the Google Cloud SSH browser, then run:
+Connect to the VM through the Google Cloud SSH browser or an existing SSH connection.
+
+First confirm whether an authorized-key file already exists:
+
+```bash
+ls -la ~/.ssh
+test -f ~/.ssh/authorized_keys && echo "authorized_keys exists" || echo "authorized_keys is missing"
+```
+
+If the file is missing, or if it does not contain `github-actions-deploy`, create or edit it:
 
 ```bash
 mkdir -p ~/.ssh
@@ -310,7 +319,14 @@ chmod 700 ~/.ssh
 nano ~/.ssh/authorized_keys
 ```
 
-Paste the complete contents of `teacher-bot-deploy.pub`. The line starts with
+Open `~/.ssh/teacher-bot-deploy.pub` on your Windows computer and copy its complete
+single-line public-key content. It should look like:
+
+```text
+ssh-ed25519 AAAA... github-actions-deploy
+```
+
+Paste that complete contents into the VM's `~/.ssh/authorized_keys` file. The line starts with
 `ssh-ed25519` and ends with `github-actions-deploy`.
 
 Save the file and set the permissions:
@@ -319,6 +335,8 @@ Save the file and set the permissions:
 chmod 600 ~/.ssh/authorized_keys
 grep "github-actions-deploy" ~/.ssh/authorized_keys
 ```
+
+Do not paste the private key here. The VM needs the `.pub` public key only.
 
 Test the key from PowerShell:
 
@@ -473,6 +491,11 @@ Then update `DATABASE_URL` in your `.env` to point to `localhost`.
 ## Troubleshooting
 
 **GitHub Actions reports `unable to authenticate`?**
+- First check for the public key file on the VM:
+  `test -f ~/.ssh/authorized_keys && echo exists || echo missing`
+- If it is missing, create `~/.ssh/authorized_keys`, paste the complete contents of
+  `teacher-bot-deploy.pub`, save it, and set permissions with `chmod 700 ~/.ssh` and
+  `chmod 600 ~/.ssh/authorized_keys`.
 - Verify `VM_USER` is the exact Linux account printed by `whoami` on the VM.
 - Verify `VM_HOST` is the VM's current public IP address.
 - Generate the public key from the private key with `ssh-keygen -y -f teacher-bot-deploy`.
@@ -480,6 +503,17 @@ Then update `DATABASE_URL` in your `.env` to point to `localhost`.
   `~/.ssh` and `600` on `~/.ssh/authorized_keys`.
 - Verify `VM_SSH_KEY` contains the private key, including both
   `-----BEGIN OPENSSH PRIVATE KEY-----` and `-----END OPENSSH PRIVATE KEY-----`.
+- Confirm the private and public fingerprints match. On Windows:
+  ```powershell
+  ssh-keygen -lf "$env:USERPROFILE\.ssh\teacher-bot-deploy.pub"
+  ```
+- On the VM:
+  ```bash
+  grep "github-actions-deploy" ~/.ssh/authorized_keys > /tmp/deploy.pub
+  ssh-keygen -lf /tmp/deploy.pub
+  rm /tmp/deploy.pub
+  ```
+- The SHA256 fingerprint printed by both commands must match exactly.
 - Test the key from a local terminal before rerunning GitHub Actions:
   `ssh -i YOUR_PRIVATE_KEY_PATH YOUR_VM_USER@YOUR_VM_HOST`
 
